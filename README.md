@@ -1,3 +1,26 @@
+# Valetudo Companion WG (Android)
+
+> **This is an unofficial fork of [Hypfer/valetudo-companion](https://github.com/Hypfer/valetudo-companion).**
+> It is not supported by the Valetudo project; please don't report its issues upstream.
+
+The original app finds robots through mDNS and opens them in your browser. That doesn't work when you
+reach your home network through a per-app VPN such as WireGuard:
+mDNS doesn't cross the tunnel, and the browser's traffic isn't routed through it.
+
+This fork adds:
+
+- **Add by address:** save a robot by IP, hostname or URL. Saved robots show whether they are
+  online and remember their name and Valetudo version.
+- **In-app WebView:** robots open inside the app, so the traffic belongs to this app and a
+  per-app VPN routes it. Long-press a robot for the option to open it in the browser instead.
+
+It installs next to the original app (application id `cloud.valetudo.companion.wg`).
+There are no prebuilt releases; build it with `./gradlew assembleDebug`.
+
+The original README follows.
+
+---
+
 # Valetudo Companion (Android)
 
 This app listens for Bonjour broadcasts of recent (2021.07.0++) Valetudo instances on your network
