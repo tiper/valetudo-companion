@@ -40,6 +40,11 @@
             android:exported="false">
         </activity>
         <activity
+            android:name=".RobotWebViewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false">
+        </activity>
+        <activity
             android:name=".ProvisioningActivity"
             android:exported="false">
         </activity>

@@ -1,9 +1,7 @@
 package cloud.valetudo.companion
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Bundle
@@ -17,10 +15,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
-import androidx.browser.customtabs.CustomTabColorSchemeParams
-import androidx.browser.customtabs.CustomTabsIntent
-import androidx.core.content.res.ResourcesCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
 
@@ -29,7 +30,13 @@ class MainActivity : AppCompatActivity() {
     private val logTag = "cloud.valetudo"
 
     private var mNsdManager : NsdManager? = null
+    // What the list shows: saved robots first, then discovered ones that aren't saved.
     private var mValetudoInstances = ArrayList<DiscoveredValetudoInstance>()
+    private val mDiscovered = ArrayList<DiscoveredValetudoInstance>()
+    private var mSaved = emptyList<SavedRobot>()
+    private val mStatus = HashMap<String, RobotStatus>()
+    private val mProbes = HashMap<String, Job>()
+    private lateinit var mItemsAdapter: DiscoveredValetudoInstancesAdapter
     private val resolveSemaphore = Semaphore(1)
 
 
@@ -45,11 +52,18 @@ class MainActivity : AppCompatActivity() {
         findViewById<FloatingActionButton>(R.id.enterProvisioningActivityButton)
             .applySystemBarBottomMarginInset()
 
-        val itemsAdapter = DiscoveredValetudoInstancesAdapter(this, R.layout.discovered_instance_list_item_layout, mValetudoInstances)
+        mItemsAdapter = DiscoveredValetudoInstancesAdapter(this, R.layout.discovered_instance_list_item_layout, mValetudoInstances)
+        mSaved = SavedRobots.load(this)
 
-        setupUIEventHandlers(itemsAdapter)
+        setupUIEventHandlers()
         enableEgg()
-        startDiscovery(itemsAdapter)
+        startDiscovery()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mSaved.forEach { probe(it) }
+        rebuildList()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -60,6 +74,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_add_by_address -> {
+                showAddByAddressDialog()
+                true
+            }
             R.id.action_help -> {
                 val builder: AlertDialog.Builder = AlertDialog.Builder(this)
                 builder.setTitle(R.string.help_dialog_title)
@@ -75,61 +93,21 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun setupUIEventHandlers(itemsAdapter: DiscoveredValetudoInstancesAdapter) {
+    private fun setupUIEventHandlers() {
         val discoveredList = findViewById<ListView>(R.id.discovered_list)
         val provisionButton = findViewById<FloatingActionButton>(R.id.enterProvisioningActivityButton)
 
-        discoveredList.adapter = itemsAdapter
+        discoveredList.adapter = mItemsAdapter
 
 
         discoveredList.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
-            val instance = mValetudoInstances[position]
-            val defaultColors = CustomTabColorSchemeParams.Builder()
-                .setToolbarColor(ResourcesCompat.getColor(resources, R.color.valetudo_main, null))
-                .build()
-
-
-            /*
-                Even though there's nothing in the docs indicating that this may throw,
-                it will do exactly that if there is no browser installed
-             */
-            try {
-                CustomTabsIntent.Builder()
-                    .setDefaultColorSchemeParams(defaultColors)
-                    .setUrlBarHidingEnabled(false)
-                    .build()
-                    .launchUrl(this, Uri.parse("http://${instance.host}"))
-            } catch (e: ActivityNotFoundException) {
-                runOnUiThread {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "No http:// intent handler installed.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-
+            RobotWebViewActivity.open(this, mValetudoInstances[position].url)
         }
 
         discoveredList.onItemLongClickListener =
             AdapterView.OnItemLongClickListener { _, _, position, _ ->
-                val instance = mValetudoInstances[position]
-                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("http://${instance.host}"))
-
-                try {
-                    startActivity(browserIntent)
-                    return@OnItemLongClickListener true
-                } catch (e: ActivityNotFoundException) {
-                    runOnUiThread {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "No http:// intent handler installed.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    return@OnItemLongClickListener false
-                }
-
+                showRobotActions(mValetudoInstances[position])
+                true
             }
 
 
@@ -140,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startDiscovery(itemsAdapter: DiscoveredValetudoInstancesAdapter) {
+    private fun startDiscovery() {
         mNsdManager = (getSystemService(Context.NSD_SERVICE) as NsdManager)
 
         mNsdManager!!.discoverServices("_valetudo._tcp.", NsdManager.PROTOCOL_DNS_SD, object : NsdManager.DiscoveryListener {
@@ -164,7 +142,7 @@ class MainActivity : AppCompatActivity() {
                 Log.d(logTag, "Service discovery success $serviceInfo")
 
                 if (serviceInfo != null) {
-                    tryResolve(serviceInfo, itemsAdapter)
+                    tryResolve(serviceInfo)
                 } else {
                     Log.d(logTag, "ServiceInfo is null")
                 }
@@ -186,28 +164,23 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun addDiscoveredDevice(newInstance: DiscoveredValetudoInstance, itemsAdapter: DiscoveredValetudoInstancesAdapter) {
-        val oldInstance: DiscoveredValetudoInstance? = mValetudoInstances.find {it.id == newInstance.id}
-        var idx: Int = -1
-
-        if (oldInstance != null) {
-            idx = mValetudoInstances.indexOf(oldInstance)
-        }
-
+    private fun addDiscoveredDevice(newInstance: DiscoveredValetudoInstance) {
         runOnUiThread {
+            val idx = mDiscovered.indexOfFirst { it.id == newInstance.id }
+
             if (idx > -1) {
-                mValetudoInstances[idx] = newInstance
+                mDiscovered[idx] = newInstance
             } else {
-                mValetudoInstances.add(newInstance)
+                mDiscovered.add(newInstance)
             }
 
-            mValetudoInstances.sortBy { it.id }
+            mDiscovered.sortBy { it.id }
 
-            itemsAdapter.notifyDataSetChanged()
+            rebuildList()
         }
     }
 
-    private fun tryResolve(serviceInfo: NsdServiceInfo, itemsAdapter: DiscoveredValetudoInstancesAdapter) {
+    private fun tryResolve(serviceInfo: NsdServiceInfo) {
         thread {
             resolveSemaphore.acquire()
 
@@ -220,17 +193,6 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo?) {
                     resolveSemaphore.release()
-
-                    if (itemsAdapter.isEmpty) {
-                        runOnUiThread {
-                            val mainText = findViewById<TextView>(R.id.main_text)
-                            val helpText = findViewById<TextView>(R.id.help_text)
-
-                            mainText.text = resources.getString(R.string.found_devices)
-                            helpText.visibility = View.GONE
-                        }
-                    }
-
 
                     Log.d(logTag, "Service resolve success $serviceInfo")
 
@@ -253,12 +215,99 @@ class MainActivity : AppCompatActivity() {
                             hostAddress ?: "",
                             serviceName,
                             name
-                        ), itemsAdapter)
+                        ))
                     }
 
                 }
             })
         }
+    }
+
+    /** Must run on the UI thread. */
+    private fun rebuildList() {
+        val saved = mSaved.map { it.toInstance(mStatus[it.baseUrl] ?: RobotStatus.CHECKING) }
+        // A saved robot hides its mDNS twin only while it answers at its saved address,
+        // e.g. at home with the VPN off the discovered LAN address still shows.
+        val savedIds = saved
+            .filter { it.status == RobotStatus.ONLINE || it.status == RobotStatus.LOGIN_REQUIRED }
+            .mapNotNull { it.id.lowercase().ifEmpty { null } }
+            .toSet()
+
+        mValetudoInstances.clear()
+        mValetudoInstances.addAll(saved + mDiscovered.filter { it.id.lowercase() !in savedIds })
+        mItemsAdapter.notifyDataSetChanged()
+
+        val found = mValetudoInstances.isNotEmpty()
+        findViewById<TextView>(R.id.main_text).setText(
+            if (found) R.string.found_devices else R.string.discovering_valetudo_instances
+        )
+        findViewById<TextView>(R.id.help_text).visibility = if (found) View.GONE else View.VISIBLE
+    }
+
+    /** Keeps showing the last known status until the robot answers. */
+    private fun probe(robot: SavedRobot) {
+        mProbes[robot.baseUrl]?.cancel()
+        mProbes[robot.baseUrl] = lifecycleScope.launch {
+            val (status, reported) = withContext(Dispatchers.IO) { SavedRobots.probe(robot) }
+            mStatus[robot.baseUrl] = status
+            // Merge into the entry as it is now: it may have been removed or renamed meanwhile.
+            val current = mSaved.find { it.baseUrl == robot.baseUrl }
+            val merged = current?.copy(name = reported.name, id = reported.id, version = reported.version)
+            if (merged != null && merged != current) {
+                mSaved = SavedRobots.put(this@MainActivity, merged)
+            }
+            rebuildList()
+        }
+    }
+
+    private fun showAddByAddressDialog() {
+        val form = layoutInflater.inflate(R.layout.dialog_add_address, null)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.add_by_address)
+            .setMessage(R.string.add_by_address_message)
+            .setView(form)
+            .setPositiveButton(R.string.dialog_action_ok) { _, _ ->
+                saveAddress(form.findViewById<EditText>(R.id.address).text.toString())
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun saveAddress(input: String, name: String = "", id: String = "") {
+        val url = SavedRobots.normalize(input)
+        if (url == null) {
+            Toast.makeText(this, R.string.add_by_address_invalid, Toast.LENGTH_LONG).show()
+            return
+        }
+        val robot = SavedRobot(url, name, id)
+        mSaved = SavedRobots.put(this, robot)
+        mStatus.remove(url)
+        rebuildList()
+        probe(robot)
+        Toast.makeText(this, getString(R.string.add_by_address_saved, url), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showRobotActions(instance: DiscoveredValetudoInstance) {
+        val saved = instance.savedUrl
+        val actions = listOf(
+            R.string.action_open_in_browser to { openExternally(instance.url.toUri()) },
+            if (saved != null) {
+                R.string.action_remove to {
+                    mProbes.remove(saved)?.cancel()
+                    mSaved = SavedRobots.remove(this, saved)
+                    mStatus.remove(saved)
+                    rebuildList()
+                }
+            } else {
+                R.string.action_save_address to { saveAddress(instance.url, instance.displayName, instance.id) }
+            }
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle(instance.displayName)
+            .setItems(actions.map { getString(it.first) }.toTypedArray()) { _, which -> actions[which].second() }
+            .show()
     }
 
     private fun enableEgg() {

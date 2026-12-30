@@ -1,10 +1,28 @@
 <resources>
-    <string name="app_name">Valetudo Companion</string>
+    <string name="app_name">Valetudo Companion WG</string>
+    <string name="add_by_address">Add robot by address</string>
+    <string name="add_by_address_hint">IP or hostname, e.g. 192.168.1.50</string>
+    <string name="add_by_address_message">Use this when discovery can\'t see the robot, for example over WireGuard or another VPN.</string>
+    <string name="add_by_address_invalid">That doesn\'t look like an IP address or hostname.</string>
+    <string name="add_by_address_saved">Saved %s</string>
+    <string name="saved_robot_address" translatable="false">Saved · %s</string>
+    <string name="status_checking">Checking…</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Unreachable</string>
+    <string name="status_login_required">Online · login required</string>
+    <string name="action_open_in_browser">Open in browser</string>
+    <string name="action_save_address">Save address (for VPN use)</string>
+    <string name="action_remove">Remove</string>
+    <string name="webview_error">Couldn\'t reach %1$s\n\n%2$s\n\nIf you\'re away from home, check that your VPN is on and routes this app.</string>
+    <string name="webview_ssl_error">The robot\'s HTTPS certificate isn\'t trusted.</string>
+    <string name="webview_retry">Retry</string>
+    <string name="webview_close">Back to list</string>
+    <string name="login_title">Log in to %s</string>
+    <string name="login_username">Username</string>
+    <string name="login_password">Password</string>
     <string name="discovering_valetudo_instances">Discovering Valetudo instances on your network…</string>
     <string name="found_devices">Found devices (tap to open)</string>
     <string name="provision_new">Provision new Valetudo Instance</string>
-    <string name="discovered_valetudo_instance_list_item_manufacturer_and_model" translatable="false">%s %s</string>
-    <string name="discovered_valetudo_instance_list_item_name" translatable="false">%s</string>
     <string name="discovered_valetudo_instance_list_item_valetudo_version" translatable="false">Valetudo %s</string>
     <string name="discovered_valetudo_instance_list_item_domain_and_host" translatable="false">valetudo-%s.local (%s)</string>
     <string name="valetudo_logo_content_description">Valetudo Logo</string>
@@ -16,8 +34,12 @@
     <string name="help_dialog_content">
         This app discovers Valetudo instances on your network via mDNS/Bonjour.
         \n
-        \nYou can open the webinterface of a discovered robot by tapping on its list entry.
-        Additionally, you can also long-press the entry to instead open the webinterface in a new tab of your browser.
+        \nYou can open the webinterface of a robot by tapping on its list entry. It opens inside this app,
+        so per-app VPN tools route it together with the app.
+        Long-press an entry to open it in your browser, to save a discovered robot\'s address, or to remove a saved one.
+        \n
+        \nDiscovery only works on the robot\'s own network. To reach a robot over WireGuard or another VPN,
+        add it by address with the link button at the top.
 
         \n
         \nApart from discovering existing Valetudo instances on your network, the app can also help you
@@ -34,6 +56,8 @@
         \n- Are you connected to the same network as the robot?
         \n- Are you connected to a VPN?
         \n- Does your network setup block/filter mDNS/Bonjour?
+        \n
+        \nAway from home or on a VPN? Discovery can\'t work there: add the robot by address with the link button at the top.
     </string>
 
     <string name="provisioning_help">

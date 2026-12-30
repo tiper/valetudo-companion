@@ -3,6 +3,12 @@
     xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item
+        android:id="@+id/action_add_by_address"
+        android:icon="@drawable/ic_baseline_link"
+        android:title="@string/add_by_address"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_help"
         android:icon="@drawable/ic_baseline_help"
         android:title="@string/help_button_title"
